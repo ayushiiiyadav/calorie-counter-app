@@ -31,9 +31,6 @@ const GOAL_KEY = "calorie_counter_goal_v1";
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
 }
-
-// Local lookup table of common foods with approximate calories per typical serving.
-// Not exhaustive or lab-precise -- meant as a helpful estimate, editable by the user.
 const FOOD_DB = [
   { match: "banana", cal: 105 },
   { match: "apple", cal: 95 },
