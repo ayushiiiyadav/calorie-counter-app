@@ -28,9 +28,17 @@ const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack"];
 const STORAGE_KEY = "calorie_counter_entries_v1";
 const GOAL_KEY = "calorie_counter_goal_v1";
 
+const ACTIVITY_LEVELS = [
+  { key: "sedentary", label: "Sedentary", factor: 1.2 },
+  { key: "light", label: "Light", factor: 1.375 },
+  { key: "moderate", label: "Moderate", factor: 1.55 },
+  { key: "active", label: "Active", factor: 1.725 },
+];
+
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
 }
+
 const FOOD_DB = [
   { match: "banana", cal: 105 },
   { match: "apple", cal: 95 },
@@ -100,7 +108,6 @@ const FOOD_DB = [
 function lookupCalories(name) {
   const n = name.trim().toLowerCase();
   if (!n) return null;
-  // Prefer the longest matching keyword (more specific match wins)
   const matches = FOOD_DB.filter((f) => n.includes(f.match));
   if (matches.length === 0) return null;
   matches.sort((a, b) => b.match.length - a.match.length);
@@ -139,6 +146,24 @@ function getDietSuggestion(total, goal) {
   };
 }
 
+// Mifflin-St Jeor equation for estimated daily calorie needs (BMR x activity factor).
+// This is a widely used estimate, not a medical prescription.
+function calculateRecommendedGoal({
+  age,
+  weightKg,
+  heightCm,
+  gender,
+  activityFactor,
+}) {
+  const a = parseFloat(age);
+  const w = parseFloat(weightKg);
+  const h = parseFloat(heightCm);
+  if (!a || !w || !h || a <= 0 || w <= 0 || h <= 0) return null;
+  let bmr = 10 * w + 6.25 * h - 5 * a;
+  bmr += gender === "male" ? 5 : -161;
+  return Math.round(bmr * activityFactor);
+}
+
 export default function App() {
   const [entries, setEntries] = useState([]);
   const [goal, setGoal] = useState(2000);
@@ -149,6 +174,16 @@ export default function App() {
   const [meal, setMeal] = useState("Breakfast");
   const [error, setError] = useState(false);
   const [loaded, setLoaded] = useState(false);
+
+  // Goal calculator state
+  const [showCalc, setShowCalc] = useState(false);
+  const [calcAge, setCalcAge] = useState("");
+  const [calcWeight, setCalcWeight] = useState("");
+  const [calcHeight, setCalcHeight] = useState("");
+  const [calcGender, setCalcGender] = useState("female");
+  const [calcActivity, setCalcActivity] = useState("sedentary");
+  const [calcResult, setCalcResult] = useState(null);
+  const [calcError, setCalcError] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -195,7 +230,6 @@ export default function App() {
       setFoodCal(String(est));
       setCalAutoFilled(true);
     } else if (calAutoFilled) {
-      // clear an auto-filled value if the name no longer matches anything
       setFoodCal("");
       setCalAutoFilled(false);
     }
@@ -228,6 +262,32 @@ export default function App() {
     setEntries((prev) => prev.filter((e) => e.id !== id));
   }
 
+  function handleCalculate() {
+    const activityFactor = ACTIVITY_LEVELS.find(
+      (a) => a.key === calcActivity,
+    ).factor;
+    const result = calculateRecommendedGoal({
+      age: calcAge,
+      weightKg: calcWeight,
+      heightCm: calcHeight,
+      gender: calcGender,
+      activityFactor,
+    });
+    if (result == null) {
+      setCalcError(true);
+      setCalcResult(null);
+      return;
+    }
+    setCalcError(false);
+    setCalcResult(result);
+  }
+
+  function handleUseRecommended() {
+    if (calcResult == null) return;
+    saveGoal(String(calcResult));
+    setShowCalc(false);
+  }
+
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" />
@@ -257,6 +317,119 @@ export default function App() {
           />
           <Text style={styles.goalLabel}>kcal</Text>
         </View>
+
+        <TouchableOpacity onPress={() => setShowCalc((v) => !v)}>
+          <Text style={styles.calcToggle}>
+            {showCalc
+              ? "Hide calculator"
+              : "Calculate a recommended goal for me"}
+          </Text>
+        </TouchableOpacity>
+
+        {showCalc && (
+          <View style={styles.calcCard}>
+            <View style={styles.calcRow}>
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                placeholder="Age"
+                placeholderTextColor={COLORS.muted}
+                keyboardType="numeric"
+                value={calcAge}
+                onChangeText={setCalcAge}
+              />
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                placeholder="Weight (kg)"
+                placeholderTextColor={COLORS.muted}
+                keyboardType="numeric"
+                value={calcWeight}
+                onChangeText={setCalcWeight}
+              />
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                placeholder="Height (cm)"
+                placeholderTextColor={COLORS.muted}
+                keyboardType="numeric"
+                value={calcHeight}
+                onChangeText={setCalcHeight}
+              />
+            </View>
+
+            <View style={styles.mealRow}>
+              {["female", "male"].map((g) => (
+                <TouchableOpacity
+                  key={g}
+                  style={[
+                    styles.mealChip,
+                    calcGender === g && styles.mealChipActive,
+                  ]}
+                  onPress={() => setCalcGender(g)}
+                >
+                  <Text
+                    style={[
+                      styles.mealChipText,
+                      calcGender === g && styles.mealChipTextActive,
+                    ]}
+                  >
+                    {g === "female" ? "Female" : "Male"}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.calcSubLabel}>Activity level</Text>
+            <View style={styles.mealRow}>
+              {ACTIVITY_LEVELS.map((a) => (
+                <TouchableOpacity
+                  key={a.key}
+                  style={[
+                    styles.mealChip,
+                    calcActivity === a.key && styles.mealChipActive,
+                  ]}
+                  onPress={() => setCalcActivity(a.key)}
+                >
+                  <Text
+                    style={[
+                      styles.mealChipText,
+                      calcActivity === a.key && styles.mealChipTextActive,
+                    ]}
+                  >
+                    {a.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {calcError && (
+              <Text style={styles.error}>
+                Enter a valid age, weight, and height.
+              </Text>
+            )}
+
+            <TouchableOpacity style={styles.addBtn} onPress={handleCalculate}>
+              <Text style={styles.addBtnText}>Calculate</Text>
+            </TouchableOpacity>
+
+            {calcResult != null && (
+              <View style={styles.calcResultBox}>
+                <Text style={styles.calcResultText}>
+                  Recommended:{" "}
+                  <Text style={{ fontWeight: "700" }}>
+                    {calcResult} kcal/day
+                  </Text>
+                </Text>
+                <TouchableOpacity onPress={handleUseRecommended}>
+                  <Text style={styles.calcUseLink}>Use this as my goal</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <Text style={styles.suggestionDisclaimer}>
+              Estimate only, based on general formulas -- not medical advice.
+              Consult a professional for personalized guidance.
+            </Text>
+          </View>
+        )}
 
         <View style={styles.summaryCard}>
           <View style={styles.summaryTop}>
@@ -406,7 +579,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    marginBottom: 18,
+    marginBottom: 6,
   },
   goalLabel: { fontSize: 13, color: COLORS.muted },
   goalInput: {
@@ -419,6 +592,43 @@ const styles = StyleSheet.create({
     fontSize: 13,
     backgroundColor: COLORS.card,
     color: COLORS.ink,
+  },
+  calcToggle: {
+    fontSize: 12,
+    color: COLORS.accent,
+    fontWeight: "600",
+    marginBottom: 14,
+  },
+  calcCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    padding: 16,
+    marginBottom: 20,
+  },
+  calcRow: { flexDirection: "row", gap: 8, marginBottom: 10 },
+  calcSubLabel: {
+    fontSize: 12,
+    color: COLORS.muted,
+    marginBottom: 8,
+  },
+  calcResultBox: {
+    backgroundColor: COLORS.accentLight,
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 12,
+    alignItems: "flex-start",
+  },
+  calcResultText: {
+    fontSize: 14,
+    color: COLORS.ink,
+    marginBottom: 6,
+  },
+  calcUseLink: {
+    fontSize: 13,
+    color: COLORS.accent,
+    fontWeight: "700",
   },
   summaryCard: {
     backgroundColor: COLORS.card,
